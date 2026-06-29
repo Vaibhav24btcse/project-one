@@ -453,11 +453,8 @@ async def submit_assessment(body: AssessmentSubmit, user=Depends(current_user)):
                 f"Questions: {len(qs)}."
             )
         )
-        ai_text_parts: list[str] = []
-        async for event in ai_chat.stream_message(msg):
-            if hasattr(event, "content"):
-                ai_text_parts.append(event.content)
-        ai_text = "".join(ai_text_parts)
+        ai_text = await ai_chat.send_message(msg)
+        ai_text = ai_text if isinstance(ai_text, str) else str(ai_text)
         import json
         import re
 
@@ -594,11 +591,9 @@ async def chatbot(body: ChatBotMessage, user=Depends(current_user)):
         full = (prior + "\n" if prior else "") + f"user: {body.message}"
         msg = UserMessage(text=full)
 
-        out_parts: list[str] = []
-        async for ev in chat.stream_message(msg):
-            if hasattr(ev, "content"):
-                out_parts.append(ev.content)
-        return {"reply": "".join(out_parts).strip() or "Sorry, I had trouble responding. Try again?"}
+        reply = await chat.send_message(msg)
+        reply = reply if isinstance(reply, str) else str(reply)
+        return {"reply": reply.strip() or "Sorry, I had trouble responding. Try again?"}
     except Exception as exc:
         logger.exception("chatbot failed")
         return {"reply": f"I'm having trouble reaching my AI brain right now ({exc.__class__.__name__}). Please try again."}
