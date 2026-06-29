@@ -1,0 +1,197 @@
+{
+  "app_name": "SkillMatch AI",
+  "personality": "1 iOS-Native Clean",
+  "personality_one_liner": "A trustworthy, highly readable, and structured platform that uses clean space and sharp sage accents to make AI-verified skills the undisputed hero.",
+  "color": {
+    "surface": "#F8F9F7",
+    "onSurface": "#1A1D1A",
+    "surfaceSecondary": "#FFFFFF",
+    "onSurfaceSecondary": "#4A4F4A",
+    "surfaceTertiary": "#F0F2EE",
+    "onSurfaceTertiary": "#6B726B",
+    "surfaceInverse": "#1C1F1C",
+    "onSurfaceInverse": "#FFFFFF",
+    "brand": "#2E5C3D",
+    "brandPrimary": "#2E5C3D",
+    "onBrandPrimary": "#FFFFFF",
+    "brandSecondary": "#D49A37",
+    "onBrandSecondary": "#FFFFFF",
+    "brandTertiary": "#E6EDE8",
+    "onBrandTertiary": "#2E5C3D",
+    "success": "#3B6B4C",
+    "onSuccess": "#FFFFFF",
+    "warning": "#D49A37",
+    "onWarning": "#FFFFFF",
+    "error": "#B24036",
+    "onError": "#FFFFFF",
+    "info": "#4A4F4A",
+    "onInfo": "#FFFFFF",
+    "border": "#E2E5E1",
+    "borderStrong": "#C5C9C4",
+    "divider": "#E8EAE6",
+    
+    "dark_surface": "#121312",
+    "dark_onSurface": "#EFEFEF",
+    "dark_surfaceSecondary": "#1A1C1A",
+    "dark_onSurfaceSecondary": "#A3A8A3",
+    "dark_surfaceTertiary": "#242724",
+    "dark_onSurfaceTertiary": "#868B86",
+    "dark_surfaceInverse": "#EFEFEF",
+    "dark_onSurfaceInverse": "#121312",
+    "dark_brand": "#5E9B70",
+    "dark_brandPrimary": "#5E9B70",
+    "dark_onBrandPrimary": "#121312",
+    "dark_brandSecondary": "#EAB759",
+    "dark_onBrandSecondary": "#121312",
+    "dark_brandTertiary": "#203627",
+    "dark_onBrandTertiary": "#5E9B70",
+    "dark_success": "#5E9B70",
+    "dark_onSuccess": "#121312",
+    "dark_warning": "#EAB759",
+    "dark_onWarning": "#121312",
+    "dark_error": "#E06C62",
+    "dark_onError": "#121312",
+    "dark_info": "#A3A8A3",
+    "dark_onInfo": "#121312",
+    "dark_border": "#2B2E2B",
+    "dark_borderStrong": "#454A45",
+    "dark_divider": "#222522"
+  },
+  "typography": {
+    "displayFontFamily": "Satoshi",
+    "textFontFamily": "Satoshi",
+    "scale": {
+      "sm": 12,
+      "base": 14,
+      "lg": 16,
+      "xl": 20,
+      "2xl": 24
+    }
+  },
+  "spacing": {
+    "rule": "Generous padding around content, comfortable vertical rhythms. Cards never flush to screen edge; always use lg margin.",
+    "xs": 4,
+    "sm": 8,
+    "md": 12,
+    "lg": 16,
+    "xl": 24,
+    "2xl": 32,
+    "3xl": 48
+  },
+  "radius_tokens": {
+    "sm": 6,
+    "md": 12,
+    "lg": 20,
+    "pill": 999
+  },
+  "shadow_tier": "1",
+  "navigation": "bottom_tabs",
+  "icon_set": "Phosphor",
+  "glassmorphism": {
+    "enabled": true,
+    "do_s": [
+      "Use for sticky headers over scrollable lists (like the freelancer feed).",
+      "Use for the bottom tab bar.",
+      "Use as overlay on the hero image background for AI Match Score cards."
+    ],
+    "dont_s": [
+      "Do not blur form fields or standard list rows.",
+      "Do not use if it hurts text readability (apply proper surface tint underneath)."
+    ]
+  },
+  "platform_libraries": {
+    "glass": {
+      "ios": "expo-glass-effect",
+      "android": "expo-blur",
+      "low_end_android_fallback": "solid surfaceSecondary"
+    },
+    "image": "expo-image",
+    "blur": "expo-blur",
+    "bottom_sheet": "@gorhom/bottom-sheet",
+    "animation": "react-native-reanimated",
+    "gesture": "react-native-gesture-handler"
+  },
+  "screens": [
+    {
+      "name": "Role Selection & Onboarding",
+      "purpose": "Guides the user to pick between Client and Freelancer roles, setting the context for the app experience.",
+      "states": {
+        "loading": "Spinner centered on a clean surface.",
+        "empty": "N/A",
+        "error": "Error text with 'Try Again' button."
+      },
+      "layout": "Full-bleed onboarding. Split screen layout or large stacked cards with brandTertiary tinted icons. Client CTA uses brandPrimary; Freelancer CTA uses surfaceInverse. Image background layered with gradient scrim for contrast."
+    },
+    {
+      "name": "Client Dashboard",
+      "purpose": "A hub for clients to post projects and discover high-scoring freelancers.",
+      "states": {
+        "loading": "Skeleton UI for top freelancers and project stats.",
+        "empty": "Clean 3D illustration with 'Post your first project to see AI matches'.",
+        "error": "Readable error message 'Unable to load matches' with a Retry button."
+      },
+      "layout": "Large safe-area padded header. Hero section featuring a glassmorphic card over a workspace image, summarizing active projects. Below, a horizontally scrolling list of 'Top Verified Experts' showcasing AI Match % in a circular gauge, followed by a 'Post Project' floating action button (FAB) or sticky primary CTA."
+    },
+    {
+      "name": "Freelancer Dashboard",
+      "purpose": "Shows the freelancer's AI skill scores, pending assessments, and job matches.",
+      "states": {
+        "loading": "Skeleton UI for skill scores.",
+        "empty": "Illustration prompting 'Take your first AI skill assessment to unlock job matches'.",
+        "error": "Failed to load dashboard data + Retry button."
+      },
+      "layout": "Header shows current 'Expertise Badge' (e.g., Verified Expert). A grid of AI Assessment scorecards (Technical, Communication, etc.) using brandTertiary backgrounds. A prominent sticky bottom CTA: 'Take New Assessment'. Scrollable list of 'Matched Projects' below."
+    },
+    {
+      "name": "Freelancer Profile (Client View)",
+      "purpose": "Deep dive into a freelancer's verified skills, reviews, and portfolio without misleading fluff.",
+      "states": {
+        "loading": "Skeleton loading for banner and details.",
+        "empty": "N/A",
+        "error": "Error loading profile + Retry button."
+      },
+      "layout": "Cover image (abstract clean geometric) with a vertical gradient scrim (top to bottom). Avatar overlapping the banner. 'AI Match Score' prominently displayed as a sticky glassmorphic pill at the top right. Content split into sections with divider tokens: Verified Skills (chips), Assessment Results (progress bars), and Portfolio. Sticky 'Shortlist / Invite' button at the bottom."
+    },
+    {
+      "name": "AI Assessment Interface",
+      "purpose": "Clean, distraction-free environment for taking coding or MCQ skill tests.",
+      "states": {
+        "loading": "Loading test environment...",
+        "empty": "N/A",
+        "error": "Test connection lost + Reconnect button."
+      },
+      "layout": "Full-screen modal approach. Top navigation bar has a countdown timer (mono-font) and a progress bar. Clean single-column layout for the question. Large, easy-to-tap radio buttons (MCQ) with selected state using borderStrong. Sticky 'Next' button at the bottom above the keyboard/home indicator."
+    }
+  ],
+  "images": {
+    "onboarding_background": {
+      "url": "https://images.unsplash.com/photo-1547586696-ea22b4d4235d?crop=entropy&cs=srgb&fm=jpg&ixid=M3w3NDQ2MzR8MHwxfHNlYXJjaHwyfHxtb2Rlcm4lMjB0ZWNoJTIwd29ya3NwYWNlJTIwbGFwdG9wJTIwb2ZmaWNlfGVufDB8fHx8MTc4Mjc1NjI2OXww&ixlib=rb-4.1.0&q=85",
+      "dark": "https://images.unsplash.com/photo-1547586696-ea22b4d4235d?crop=entropy&cs=srgb&fm=jpg&ixid=M3w3NDQ2MzR8MHwxfHNlYXJjaHwyfHxtb2Rlcm4lMjB0ZWNoJTIwd29ya3NwYWNlJTIwbGFwdG9wJTIwb2ZmaWNlfGVufDB8fHx8MTc4Mjc1NjI2OXww&ixlib=rb-4.1.0&q=85",
+      "alt": "Modern tech workspace"
+    },
+    "freelancer_avatar_placeholder": {
+      "url": "https://images.unsplash.com/photo-1500648767791-00dcc994a43e?crop=entropy&cs=srgb&fm=jpg&ixid=M3w3NTY2Njd8MHwxfHNlYXJjaHwxfHxwcm9mZXNzaW9uYWwlMjBmcmVlbGFuY2VyJTIwcG9ydHJhaXQlMjBoZWFkc2hvdCUyMHBob3RvZ3JhcGh5fGVufDB8fHx8MTc4Mjc1NjI2OXww&ixlib=rb-4.1.0&q=85",
+      "alt": "Professional freelancer headshot"
+    },
+    "empty_state_illustration": {
+      "url": "https://images.unsplash.com/photo-1622547748225-3fc4abd2cca0?crop=entropy&cs=srgb&fm=jpg&ixid=M3w3NDQ2MzR8MHwxfHNlYXJjaHwxfHxhYnN0cmFjdCUyMGNsZWFuJTIwZ2VvbWV0cmljJTIwM2QlMjBzaGFwZXMlMjBjbGVhbiUyMGJhY2tncm91bmR8ZW58MHx8fHwxNzgyNzU2MjY5fDA&ixlib=rb-4.1.0&q=85",
+      "dark": "https://images.unsplash.com/photo-1640906152676-dace6710d24b?crop=entropy&cs=srgb&fm=jpg&ixid=M3w3NDQ2MzR8MHwxfHNlYXJjaHwyfHxhYnN0cmFjdCUyMGNsZWFuJTIwZ2VvbWV0cmljJTIwM2QlMjBzaGFwZXMlMjBjbGVhbiUyMGJhY2tncm91bmR8ZW58MHx8fHwxNzgyNzU2MjY5fDA&ixlib=rb-4.1.0&q=85",
+      "alt": "Clean abstract 3D geometry"
+    }
+  },
+  "haptics": {
+    "primary_button_press": "impactLight",
+    "assessment_option_select": "selection",
+    "tab_change": "selection",
+    "match_score_reveal": "impactMedium"
+  },
+  "instructions_to_main_agent": [
+    "Strictly follow the iOS-Native Clean layout principles. Avoid dense dashboards; utilize whitespace (lg/xl spacing) heavily so AI verification scores and badges stand out.",
+    "BANNED COLORS: Blue, Purple, Indigo, Violet, Magenta, Navy, Royal Blue. Do not use these under any circumstances. Stick exclusively to the warm sand/grey base and the Sage Green (#2E5C3D) / Warm Ochre (#D49A37) accents provided in the token map.",
+    "Implement the Dual-Persona architecture: The app must toggle/branch seamlessly between Client and Freelancer views. Ensure bottom tab bars reflect the active persona (e.g., Client: Discover, Projects, Messages, Profile. Freelancer: Dashboard, Assessments, Messages, Profile).",
+    "AI Match Scores MUST be visually prominent. Use circular gauges or thick progress bars in brandPrimary (Sage Green) for scores > 80%, and warning (Ochre) for < 80%. Never use generic 'star ratings' as primary metrics.",
+    "Any text displayed on images (e.g., the onboarding screen, freelancer profile cover) MUST use a vertical gradient scrim (transparent to >=70% surfaceInverse) to guarantee WCAG contrast.",
+    "For the Sticky Primary CTA pattern (e.g., 'Take Assessment', 'Post Project', 'Shortlist'): Anchor it at the bottom inside a KeyboardAvoidingView/fixed container above the home indicator, outside the scrolling ScrollView. Use glassmorphism or a solid surface fade for the container background.",
+    "Ensure touch targets are universally >= 44x44pt. All actionable elements must be wrapped in Pressable (never TouchableOpacity) with appropriate hitSlop if visually smaller."
+  ]
+}
