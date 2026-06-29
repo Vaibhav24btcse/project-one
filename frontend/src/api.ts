@@ -81,6 +81,26 @@ export const api = {
   submitAssessment: (body: { assessment_id: string; answers: number[]; time_taken_seconds: number }) =>
     request<any>(`/assessments/submit`, { method: "POST", body: JSON.stringify(body) }),
 
+  // coding challenges
+  listCoding: () => request<any[]>(`/coding-challenges`),
+  getCoding: (id: string) => request<any>(`/coding-challenges/${id}`),
+  submitCoding: (body: { challenge_id: string; code: string }) =>
+    request<any>(`/coding-challenges/submit`, { method: "POST", body: JSON.stringify(body) }),
+
+  // milestones / escrow
+  listMilestones: () => request<any[]>(`/milestones`),
+  projectMilestones: (projectId: string) => request<any[]>(`/projects/${projectId}/milestones`),
+  createMilestone: (body: { project_id: string; title: string; amount_usd: number; freelancer_id: string }) =>
+    request<any>(`/milestones`, { method: "POST", body: JSON.stringify(body) }),
+  fundMilestone: (id: string) => request<any>(`/milestones/${id}/fund`, { method: "POST" }),
+  deliverMilestone: (id: string) => request<any>(`/milestones/${id}/deliver`, { method: "POST" }),
+  releaseMilestone: (id: string) => request<any>(`/milestones/${id}/release`, { method: "POST" }),
+  refundMilestone: (id: string) => request<any>(`/milestones/${id}/refund`, { method: "POST" }),
+
+  // push
+  registerPush: (body: { user_id: string; platform: string; device_token: string }) =>
+    request<{ status: string }>(`/register-push`, { method: "POST", body: JSON.stringify(body) }),
+
   // chat
   threads: () => request<any[]>(`/chat/threads`),
   thread: (otherId: string) => request<any[]>(`/chat/${otherId}`),

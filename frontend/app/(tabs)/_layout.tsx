@@ -3,10 +3,12 @@ import { Redirect, Tabs } from "expo-router";
 import { ActivityIndicator, View } from "react-native";
 
 import { useAuth } from "@/src/auth";
+import { usePushRegistration } from "@/src/push";
 import { colors } from "@/src/theme";
 
 export default function TabsLayout() {
   const { user, loading } = useAuth();
+  usePushRegistration(user?.id);
 
   if (loading) {
     return (

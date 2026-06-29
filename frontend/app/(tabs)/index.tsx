@@ -16,6 +16,7 @@ export default function Home() {
   const router = useRouter();
   const [freelancers, setFreelancers] = useState<User[]>([]);
   const [assessments, setAssessments] = useState<any[]>([]);
+  const [coding, setCoding] = useState<any[]>([]);
   const [matchedProjects, setMatchedProjects] = useState<any[]>([]);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -24,8 +25,9 @@ export default function Home() {
       const list = await api.listFreelancers();
       setFreelancers(list.slice(0, 6));
     } else {
-      const [a, p] = await Promise.all([api.listAssessments(), api.listProjects(false)]);
+      const [a, c, p] = await Promise.all([api.listAssessments(), api.listCoding(), api.listProjects(false)]);
       setAssessments(a);
+      setCoding(c);
       setMatchedProjects(p);
     }
   }, [user]);
@@ -168,31 +170,61 @@ export default function Home() {
           </Card>
         }
         ListFooterComponent={
-          matchedProjects.length > 0 ? (
-            <View style={{ marginTop: spacing.xl, gap: spacing.md }}>
-              <Text style={styles.sectionTitle}>Open projects</Text>
-              {matchedProjects.slice(0, 5).map((p) => (
-                <Pressable
-                  key={p.id}
-                  testID={`open-project-${p.id}`}
-                  style={styles.projCard}
-                  onPress={() => router.push(`/project/${p.id}`)}
-                >
-                  <Text style={styles.projTitle}>{p.title}</Text>
-                  <Text style={styles.projMeta}>
-                    ${p.budget} · {p.category} · {p.duration_weeks}w
-                  </Text>
-                  <View style={styles.skillsRow}>
-                    {p.required_skills.slice(0, 3).map((s: string) => (
-                      <View key={s} style={styles.skillPill}>
-                        <Text style={styles.skillPillText}>{s}</Text>
+          <>
+            {coding.length > 0 && (
+              <View style={{ marginTop: spacing.xl, gap: spacing.md }}>
+                <Text style={styles.sectionTitle}>Coding challenges</Text>
+                {coding.map((c) => {
+                  const taken = (profile.completed_assessments || []).includes(`coding:${c.id}`);
+                  return (
+                    <Pressable
+                      key={c.id}
+                      testID={`coding-${c.id}`}
+                      style={styles.assessCard}
+                      onPress={() => router.push(`/coding/${c.id}`)}
+                    >
+                      <View style={[styles.assessIcon, { backgroundColor: "#1C1F1C" }]}>
+                        <Ionicons name="code-slash" size={20} color={colors.brandSecondary} />
                       </View>
-                    ))}
-                  </View>
-                </Pressable>
-              ))}
-            </View>
-          ) : null
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.assessTitle}>{c.title}</Text>
+                        <Text style={styles.assessSub}>
+                          {c.skill} · {c.language}
+                          {taken ? " · completed" : ""}
+                        </Text>
+                      </View>
+                      <Ionicons name="chevron-forward" size={20} color={colors.onSurfaceTertiary} />
+                    </Pressable>
+                  );
+                })}
+              </View>
+            )}
+            {matchedProjects.length > 0 && (
+              <View style={{ marginTop: spacing.xl, gap: spacing.md }}>
+                <Text style={styles.sectionTitle}>Open projects</Text>
+                {matchedProjects.slice(0, 5).map((p) => (
+                  <Pressable
+                    key={p.id}
+                    testID={`open-project-${p.id}`}
+                    style={styles.projCard}
+                    onPress={() => router.push(`/project/${p.id}`)}
+                  >
+                    <Text style={styles.projTitle}>{p.title}</Text>
+                    <Text style={styles.projMeta}>
+                      ${p.budget} · {p.category} · {p.duration_weeks}w
+                    </Text>
+                    <View style={styles.skillsRow}>
+                      {p.required_skills.slice(0, 3).map((s: string) => (
+                        <View key={s} style={styles.skillPill}>
+                          <Text style={styles.skillPillText}>{s}</Text>
+                        </View>
+                      ))}
+                    </View>
+                  </Pressable>
+                ))}
+              </View>
+            )}
+          </>
         }
       />
     </View>

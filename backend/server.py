@@ -21,9 +21,11 @@ from pathlib import Path
 from typing import List, Literal, Optional
 
 import bcrypt
+import httpx
 import jwt
+import stripe
 from dotenv import load_dotenv
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, status
+from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from motor.motor_asyncio import AsyncIOMotorClient
 from pydantic import BaseModel, EmailStr, Field
@@ -41,8 +43,39 @@ MONGO_URL = os.environ["MONGO_URL"]
 DB_NAME = os.environ["DB_NAME"]
 JWT_SECRET = os.environ["JWT_SECRET"]
 EMERGENT_LLM_KEY = os.environ["EMERGENT_LLM_KEY"]
+STRIPE_API_KEY = os.environ.get("STRIPE_API_KEY", "")
+STRIPE_WEBHOOK_SECRET = os.environ.get("STRIPE_WEBHOOK_SECRET", "")
+EMERGENT_PUSH_KEY = os.environ.get("EMERGENT_PUSH_KEY", "placeholder")
+PISTON_URL = "https://emkc.org/api/v2/piston/execute"
+PUSH_BASE_URL = "https://integrations.emergentagent.com"
 JWT_ALG = "HS256"
 JWT_EXP_DAYS = 30
+
+stripe.api_key = STRIPE_API_KEY
+# Stripe is considered "live" only when the key actually authenticates.
+# We probe lazily and cache the result so the marketplace flow degrades gracefully
+# in preview / placeholder environments without breaking the UX.
+STRIPE_ACTIVE: Optional[bool] = None
+
+
+async def stripe_is_active() -> bool:
+    global STRIPE_ACTIVE
+    if STRIPE_ACTIVE is not None:
+        return STRIPE_ACTIVE
+    try:
+        await asyncio.to_thread(stripe.Balance.retrieve)
+        STRIPE_ACTIVE = True
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Stripe in simulated mode (placeholder key): %s", exc)
+        STRIPE_ACTIVE = False
+    return STRIPE_ACTIVE
+
+
+_push_client = httpx.AsyncClient(
+    base_url=PUSH_BASE_URL,
+    headers={"X-Push-Key": EMERGENT_PUSH_KEY},
+    timeout=10.0,
+)
 
 client = AsyncIOMotorClient(MONGO_URL)
 db = client[DB_NAME]
@@ -375,11 +408,24 @@ async def shortlist(project_id: str, freelancer_id: str, user=Depends(current_us
     if not proj or proj["client_id"] != user["id"]:
         raise HTTPException(404, "Project not found")
     shortlisted = set(proj.get("shortlisted", []))
-    if freelancer_id in shortlisted:
+    just_added = freelancer_id not in shortlisted
+    if not just_added:
         shortlisted.remove(freelancer_id)
     else:
         shortlisted.add(freelancer_id)
     await db.projects.update_one({"id": project_id}, {"$set": {"shortlisted": list(shortlisted)}})
+    if just_added:
+        try:
+            await send_push(
+                recipients=[freelancer_id],
+                data={
+                    "title": "You've been shortlisted!",
+                    "message": f"{user['name']} shortlisted you for '{proj['title']}'.",
+                    "action_url": f"/project/{project_id}",
+                },
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Push failed for shortlist (non-blocking): %s", exc)
     return {"shortlisted": list(shortlisted)}
 
 
@@ -565,6 +611,18 @@ async def send_chat(body: ChatMessageCreate, user=Depends(current_user)):
     await db.chat_messages.insert_one(msg)
     msg.pop("_id", None)
     msg["created_at"] = msg["created_at"].isoformat()
+    # Fire-and-forget push notification to the recipient.
+    try:
+        await send_push(
+            recipients=[body.to_user_id],
+            data={
+                "title": f"New message from {user['name']}",
+                "message": body.text[:120],
+                "action_url": f"/chat/{user['id']}",
+            },
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Push failed for chat message (non-blocking): %s", exc)
     return msg
 
 
@@ -787,6 +845,11 @@ async def seed():
         await db.assessments.insert_many([dict(a) for a in SEED_ASSESSMENTS])
         logger.info("Seeded assessments: %d", len(SEED_ASSESSMENTS))
 
+    # Coding challenges
+    if await db.coding_challenges.count_documents({}) == 0:
+        await db.coding_challenges.insert_many([dict(c) for c in SEED_CODING_CHALLENGES])
+        logger.info("Seeded coding challenges: %d", len(SEED_CODING_CHALLENGES))
+
     # Demo client
     demo_client_email = "client@skillmatch.ai"
     if not await db.users.find_one({"email": demo_client_email}):
@@ -868,6 +931,522 @@ async def shutdown_db_client():
 @api_router.get("/")
 async def root():
     return {"app": "SkillMatch AI", "status": "ok"}
+
+
+# ---------------------------------------------------------------------------
+# Coding Challenge Sandbox (Piston API)
+# ---------------------------------------------------------------------------
+
+SEED_CODING_CHALLENGES: list[dict] = [
+    {
+        "id": "py-sum-list",
+        "title": "Sum the list",
+        "skill": "Python",
+        "language": "python",
+        "language_version": "3.10.0",
+        "description": "Read a JSON array of integers from stdin and print their sum.",
+        "starter_code": "import sys, json\nnums = json.loads(sys.stdin.read())\n# TODO: print the sum of nums\n",
+        "test_cases": [
+            {"stdin": "[1,2,3,4,5]", "expected": "15"},
+            {"stdin": "[10,20,30]", "expected": "60"},
+            {"stdin": "[-5,5,10]", "expected": "10"},
+            {"stdin": "[]", "expected": "0"},
+        ],
+        "time_limit_seconds": 5,
+    },
+    {
+        "id": "js-reverse-string",
+        "title": "Reverse a string",
+        "skill": "JavaScript",
+        "language": "javascript",
+        "language_version": "18.15.0",
+        "description": "Read a string from stdin and print its reverse.",
+        "starter_code": "let s = '';\nprocess.stdin.on('data', d => s += d);\nprocess.stdin.on('end', () => {\n  // TODO: print the reversed string (trim trailing newlines)\n});\n",
+        "test_cases": [
+            {"stdin": "hello", "expected": "olleh"},
+            {"stdin": "SkillMatch", "expected": "hctaMllikS"},
+            {"stdin": "a", "expected": "a"},
+        ],
+        "time_limit_seconds": 5,
+    },
+    {
+        "id": "py-fizzbuzz",
+        "title": "FizzBuzz to N",
+        "skill": "Python",
+        "language": "python",
+        "language_version": "3.10.0",
+        "description": "Read an integer N from stdin. Print numbers 1..N, one per line. Replace multiples of 3 with 'Fizz', multiples of 5 with 'Buzz', and multiples of 15 with 'FizzBuzz'.",
+        "starter_code": "n = int(input())\n# TODO: implement FizzBuzz\n",
+        "test_cases": [
+            {"stdin": "5", "expected": "1\n2\nFizz\n4\nBuzz"},
+            {"stdin": "15", "expected": "1\n2\nFizz\n4\nBuzz\nFizz\n7\n8\nFizz\nBuzz\n11\nFizz\n13\n14\nFizzBuzz"},
+        ],
+        "time_limit_seconds": 5,
+    },
+]
+
+
+class CodingSubmit(BaseModel):
+    challenge_id: str
+    code: str
+
+
+@api_router.get("/coding-challenges")
+async def list_coding_challenges():
+    cursor = db.coding_challenges.find({}, {"_id": 0, "test_cases": 0})
+    return await cursor.to_list(100)
+
+
+@api_router.get("/coding-challenges/{challenge_id}")
+async def get_coding_challenge(challenge_id: str):
+    # Public test cases are also hidden — only stdin/expected count is revealed.
+    doc = await db.coding_challenges.find_one({"id": challenge_id}, {"_id": 0})
+    if not doc:
+        raise HTTPException(404, "Challenge not found")
+    doc["num_tests"] = len(doc.get("test_cases", []))
+    doc.pop("test_cases", None)
+    return doc
+
+
+async def _piston_run(language: str, version: str, code: str, stdin: str, time_limit_seconds: int) -> dict:
+    """Deprecated — Piston public API is whitelist-only since 2026-02-15.
+    Kept for documentation; submissions now route through `_ai_grade_code`.
+    """
+    raise RuntimeError("Piston public API disabled; using AI grader instead.")
+
+
+async def _ai_grade_code(challenge: dict, code: str) -> dict:
+    """Use Claude to evaluate a code submission. Returns
+    {results:[{stdin, expected, stdout, passed}], passed:int}.
+    Each test case is sent so Claude can simulate the program output.
+    """
+    test_cases = challenge.get("test_cases", [])
+    chat = LlmChat(
+        api_key=EMERGENT_LLM_KEY,
+        session_id=f"grader-{challenge['id']}-{uuid.uuid4()}",
+        system_message=(
+            "You are a strict, fair automated code grader. The user provides a problem, "
+            "the candidate's code, and several test cases (stdin + expected stdout). "
+            "Mentally execute the code with each stdin and decide if the printed stdout exactly matches "
+            "the expected output (ignoring a single trailing newline). "
+            "Respond ONLY with compact JSON, no prose: "
+            '{"results":[{"stdin":"...","expected":"...","stdout":"...","passed":true|false}, ...]} '
+            "Stdout must be your honest simulation of what the program would print. "
+            "Be strict: if the candidate's code crashes, leaves a placeholder TODO, or prints the wrong thing, mark it failed."
+        ),
+    ).with_model("anthropic", "claude-sonnet-4-6")
+
+    prompt = (
+        f"Problem: {challenge['title']}\n{challenge['description']}\n\n"
+        f"Language: {challenge['language']}\n\n"
+        f"Candidate code:\n```\n{code}\n```\n\n"
+        f"Test cases (JSON): {test_cases}\n\n"
+        "Return only the JSON described in the system message."
+    )
+    reply = await chat.send_message(UserMessage(text=prompt))
+    text = reply if isinstance(reply, str) else str(reply)
+    import json
+    import re
+
+    m = re.search(r"\{.*\}", text, re.S)
+    if not m:
+        raise ValueError(f"Grader returned no JSON: {text[:200]}")
+    parsed = json.loads(m.group(0))
+    results = parsed.get("results", [])
+    # Normalise + count
+    norm = []
+    passed = 0
+    for case, r in zip(test_cases, results):
+        ok = bool(r.get("passed"))
+        if ok:
+            passed += 1
+        norm.append({
+            "stdin": case["stdin"],
+            "expected": case["expected"],
+            "stdout": str(r.get("stdout", ""))[:500],
+            "stderr": "",
+            "passed": ok,
+        })
+    # If grader returned fewer rows than tests, pad with fail
+    for case in test_cases[len(norm):]:
+        norm.append({
+            "stdin": case["stdin"],
+            "expected": case["expected"],
+            "stdout": "",
+            "stderr": "Grader did not score this case.",
+            "passed": False,
+        })
+    return {"results": norm, "passed": passed}
+
+
+@api_router.post("/coding-challenges/submit")
+async def submit_coding(body: CodingSubmit, user=Depends(current_user)):
+    if user["role"] != "freelancer":
+        raise HTTPException(403, "Only freelancers take coding challenges")
+    ch = await db.coding_challenges.find_one({"id": body.challenge_id}, {"_id": 0})
+    if not ch:
+        raise HTTPException(404, "Challenge not found")
+
+    try:
+        graded = await _ai_grade_code(ch, body.code)
+        results = graded["results"]
+        passed = graded["passed"]
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("AI grader failed: %s", exc)
+        results = [
+            {"stdin": c["stdin"], "expected": c["expected"], "stdout": "", "stderr": "Grader unavailable", "passed": False}
+            for c in ch["test_cases"]
+        ]
+        passed = 0
+
+    total = len(results)
+    technical = round((passed / total) * 100, 1) if total else 0.0
+    # Apply to freelancer profile (technical sub-score blends with existing)
+    profile = user.get("profile") or {}
+    n_prev = len(profile.get("completed_assessments", []))
+    profile["technical_score"] = round(
+        (profile.get("technical_score", 0) * n_prev + technical) / (n_prev + 1), 1
+    )
+    profile["problem_solving_score"] = round(
+        (profile.get("problem_solving_score", 0) * n_prev + technical) / (n_prev + 1), 1
+    )
+    skills = set(profile.get("skills", []))
+    skills.add(ch["skill"])
+    profile["skills"] = list(skills)
+    completed = set(profile.get("completed_assessments", []))
+    completed.add(f"coding:{ch['id']}")
+    profile["completed_assessments"] = list(completed)
+    profile["overall_score"] = round(
+        0.5 * profile["technical_score"]
+        + 0.2 * profile.get("communication_score", 0)
+        + 0.2 * profile["problem_solving_score"]
+        + 0.1 * profile.get("reliability_score", 80),
+        1,
+    )
+    profile["badge"] = compute_badge(profile["overall_score"])
+    await db.users.update_one({"id": user["id"]}, {"$set": {"profile": profile}})
+
+    return {
+        "passed": passed,
+        "total": total,
+        "score": technical,
+        "results": results,
+        "overall_score": profile["overall_score"],
+        "badge": profile["badge"],
+    }
+
+
+# ---------------------------------------------------------------------------
+# Stripe Escrow Milestones
+# ---------------------------------------------------------------------------
+
+class MilestoneCreate(BaseModel):
+    project_id: str
+    title: str
+    amount_usd: float = Field(gt=0)
+    freelancer_id: str
+
+
+class Milestone(BaseModel):
+    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    project_id: str
+    project_title: str
+    client_id: str
+    freelancer_id: str
+    freelancer_name: str
+    title: str
+    amount_cents: int
+    currency: str = "usd"
+    status: Literal[
+        "pending_funding",
+        "authorized",
+        "delivered",
+        "released",
+        "refunded",
+        "canceled",
+    ] = "pending_funding"
+    stripe_payment_intent_id: Optional[str] = None
+    stripe_refund_id: Optional[str] = None
+    simulated: bool = False
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+def _milestone_public(doc: dict) -> dict:
+    out = {k: v for k, v in doc.items() if k != "_id"}
+    if isinstance(out.get("created_at"), datetime):
+        out["created_at"] = out["created_at"].isoformat()
+    return out
+
+
+@api_router.post("/milestones")
+async def create_milestone(body: MilestoneCreate, user=Depends(current_user)):
+    if user["role"] != "client":
+        raise HTTPException(403, "Only clients can create milestones")
+    proj = await db.projects.find_one({"id": body.project_id}, {"_id": 0})
+    if not proj or proj["client_id"] != user["id"]:
+        raise HTTPException(404, "Project not found")
+    fl = await db.users.find_one({"id": body.freelancer_id, "role": "freelancer"}, {"_id": 0})
+    if not fl:
+        raise HTTPException(404, "Freelancer not found")
+    m = Milestone(
+        project_id=proj["id"],
+        project_title=proj["title"],
+        client_id=user["id"],
+        freelancer_id=fl["id"],
+        freelancer_name=fl["name"],
+        title=body.title,
+        amount_cents=int(round(body.amount_usd * 100)),
+    )
+    await db.milestones.insert_one(m.dict())
+    return _milestone_public(m.dict())
+
+
+@api_router.get("/milestones")
+async def list_milestones(user=Depends(current_user)):
+    key = "client_id" if user["role"] == "client" else "freelancer_id"
+    cursor = db.milestones.find({key: user["id"]}, {"_id": 0}).sort("created_at", -1)
+    rows = await cursor.to_list(200)
+    return [_milestone_public(r) for r in rows]
+
+
+@api_router.get("/projects/{project_id}/milestones")
+async def project_milestones(project_id: str, user=Depends(current_user)):
+    proj = await db.projects.find_one({"id": project_id}, {"_id": 0})
+    if not proj:
+        raise HTTPException(404, "Project not found")
+    if user["role"] == "client" and proj["client_id"] != user["id"]:
+        raise HTTPException(403, "Not your project")
+    cursor = db.milestones.find({"project_id": project_id}, {"_id": 0}).sort("created_at", -1)
+    rows = await cursor.to_list(100)
+    if user["role"] == "freelancer":
+        rows = [r for r in rows if r.get("freelancer_id") == user["id"]]
+    return [_milestone_public(r) for r in rows]
+
+
+@api_router.post("/milestones/{milestone_id}/fund")
+async def fund_milestone(milestone_id: str, user=Depends(current_user)):
+    """Funds a milestone. In real Stripe mode, creates a PaymentIntent with
+    manual_capture and confirms it using the universal test PaymentMethod
+    `pm_card_visa`. In simulated mode (placeholder key), short-circuits to
+    `authorized` so the demo flow still works end-to-end."""
+    m = await db.milestones.find_one({"id": milestone_id}, {"_id": 0})
+    if not m:
+        raise HTTPException(404, "Milestone not found")
+    if m["client_id"] != user["id"]:
+        raise HTTPException(403, "Only the funding client may pay this milestone")
+    if m["status"] != "pending_funding":
+        raise HTTPException(400, f"Milestone is already {m['status']}")
+
+    if await stripe_is_active():
+        try:
+            pi = await asyncio.to_thread(
+                stripe.PaymentIntent.create,
+                amount=m["amount_cents"],
+                currency=m["currency"],
+                capture_method="manual",
+                payment_method="pm_card_visa",
+                confirm=True,
+                metadata={"milestone_id": milestone_id, "project_id": m["project_id"]},
+            )
+            update = {
+                "stripe_payment_intent_id": pi["id"],
+                "status": "authorized",
+                "simulated": False,
+            }
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("Stripe fund failed: %s", exc)
+            raise HTTPException(502, f"Stripe error: {exc}") from exc
+    else:
+        update = {"status": "authorized", "simulated": True}
+
+    await db.milestones.update_one({"id": milestone_id}, {"$set": update})
+    try:
+        await send_push(
+            recipients=[m["freelancer_id"]],
+            data={
+                "title": "Milestone funded 💰",
+                "message": f"${m['amount_cents']/100:.0f} held in escrow for '{m['title']}'.",
+                "action_url": f"/project/{m['project_id']}",
+            },
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Push failed for fund (non-blocking): %s", exc)
+    return await _refetch_milestone(milestone_id)
+
+
+@api_router.post("/milestones/{milestone_id}/deliver")
+async def deliver_milestone(milestone_id: str, user=Depends(current_user)):
+    m = await db.milestones.find_one({"id": milestone_id}, {"_id": 0})
+    if not m:
+        raise HTTPException(404, "Milestone not found")
+    if m["freelancer_id"] != user["id"]:
+        raise HTTPException(403, "Only the assigned freelancer may mark delivery")
+    if m["status"] != "authorized":
+        raise HTTPException(400, "Milestone must be authorized before delivery")
+    await db.milestones.update_one({"id": milestone_id}, {"$set": {"status": "delivered"}})
+    try:
+        await send_push(
+            recipients=[m["client_id"]],
+            data={
+                "title": "Work delivered ✅",
+                "message": f"{user['name']} marked '{m['title']}' as delivered.",
+                "action_url": f"/project/{m['project_id']}",
+            },
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Push failed for deliver (non-blocking): %s", exc)
+    return await _refetch_milestone(milestone_id)
+
+
+@api_router.post("/milestones/{milestone_id}/release")
+async def release_milestone(milestone_id: str, user=Depends(current_user)):
+    m = await db.milestones.find_one({"id": milestone_id}, {"_id": 0})
+    if not m:
+        raise HTTPException(404, "Milestone not found")
+    if m["client_id"] != user["id"]:
+        raise HTTPException(403, "Only the funding client may release")
+    if m["status"] not in ("authorized", "delivered"):
+        raise HTTPException(400, "Milestone is not capturable")
+
+    if m.get("stripe_payment_intent_id") and not m.get("simulated"):
+        try:
+            await asyncio.to_thread(stripe.PaymentIntent.capture, m["stripe_payment_intent_id"])
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("Stripe capture failed: %s", exc)
+            raise HTTPException(502, f"Stripe error: {exc}") from exc
+
+    await db.milestones.update_one({"id": milestone_id}, {"$set": {"status": "released"}})
+    try:
+        await send_push(
+            recipients=[m["freelancer_id"]],
+            data={
+                "title": "Payment released 🎉",
+                "message": f"${m['amount_cents']/100:.0f} for '{m['title']}' is on its way.",
+                "action_url": f"/project/{m['project_id']}",
+            },
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Push failed for release (non-blocking): %s", exc)
+    return await _refetch_milestone(milestone_id)
+
+
+@api_router.post("/milestones/{milestone_id}/refund")
+async def refund_milestone(milestone_id: str, user=Depends(current_user)):
+    m = await db.milestones.find_one({"id": milestone_id}, {"_id": 0})
+    if not m:
+        raise HTTPException(404, "Milestone not found")
+    if m["client_id"] != user["id"]:
+        raise HTTPException(403, "Only the funding client may refund")
+    if m["status"] not in ("authorized", "delivered", "released"):
+        raise HTTPException(400, "Milestone cannot be refunded in current state")
+
+    refund_id = None
+    if m.get("stripe_payment_intent_id") and not m.get("simulated"):
+        try:
+            pi_id = m["stripe_payment_intent_id"]
+            pi = await asyncio.to_thread(stripe.PaymentIntent.retrieve, pi_id)
+            if pi.get("status") == "requires_capture":
+                # cancel the authorization (before capture)
+                await asyncio.to_thread(stripe.PaymentIntent.cancel, pi_id)
+                new_status = "canceled"
+            else:
+                refund = await asyncio.to_thread(stripe.Refund.create, payment_intent=pi_id)
+                refund_id = refund["id"]
+                new_status = "refunded"
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("Stripe refund failed: %s", exc)
+            raise HTTPException(502, f"Stripe error: {exc}") from exc
+    else:
+        new_status = "refunded" if m["status"] == "released" else "canceled"
+
+    upd = {"status": new_status}
+    if refund_id:
+        upd["stripe_refund_id"] = refund_id
+    await db.milestones.update_one({"id": milestone_id}, {"$set": upd})
+    return await _refetch_milestone(milestone_id)
+
+
+async def _refetch_milestone(mid: str) -> dict:
+    doc = await db.milestones.find_one({"id": mid}, {"_id": 0})
+    return _milestone_public(doc) if doc else {}
+
+
+@app.post("/api/webhooks/stripe")
+async def stripe_webhook(request: Request, stripe_signature: str = Header(None)):
+    if not STRIPE_WEBHOOK_SECRET or STRIPE_WEBHOOK_SECRET.startswith("whsec_placeholder"):
+        return {"status": "skipped"}  # webhook not configured in this env
+    payload = await request.body()
+    try:
+        event = stripe.Webhook.construct_event(payload, stripe_signature, STRIPE_WEBHOOK_SECRET)
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(400, f"Bad signature: {exc}") from exc
+    et = event["type"]
+    obj = event["data"]["object"]
+    if et == "payment_intent.succeeded":
+        await db.milestones.update_one(
+            {"stripe_payment_intent_id": obj["id"]},
+            {"$set": {"status": "released"}},
+        )
+    elif et in ("payment_intent.canceled", "refund.created"):
+        await db.milestones.update_one(
+            {"stripe_payment_intent_id": obj.get("id") or obj.get("payment_intent")},
+            {"$set": {"status": "refunded" if et == "refund.created" else "canceled"}},
+        )
+    return {"status": "ok"}
+
+
+# ---------------------------------------------------------------------------
+# Emergent-managed Push Notifications
+# ---------------------------------------------------------------------------
+
+class RegisterPushBody(BaseModel):
+    user_id: str
+    platform: str
+    device_token: str
+
+
+@api_router.post("/register-push", status_code=201)
+async def register_push(body: RegisterPushBody, user=Depends(current_user)):
+    if user["id"] != body.user_id:
+        raise HTTPException(403, "Token must belong to authenticated user")
+    try:
+        resp = await _push_client.post("/api/v1/push/users/register", json=body.model_dump())
+    except httpx.RequestError as exc:
+        logger.warning("Push register network error: %s", exc)
+        raise HTTPException(502, "Push provider unavailable") from exc
+    if resp.status_code == 401:
+        # placeholder key — accept silently so dev preview works.
+        logger.warning("EMERGENT_PUSH_KEY placeholder; skipping real registration")
+        return {"status": "skipped"}
+    if resp.status_code >= 500:
+        raise HTTPException(502, "Push provider unavailable")
+    if resp.status_code >= 400:
+        logger.warning("Push register %s: %s", resp.status_code, resp.text[:200])
+    return {"status": "registered"}
+
+
+async def send_push(
+    recipients: list[str],
+    data: dict,
+    idempotency_key: Optional[str] = None,
+) -> None:
+    if not recipients:
+        return
+    if "title" not in data or "message" not in data:
+        raise ValueError("data must include title and message")
+    payload: dict = {"recipients": recipients[:100], "data": data}
+    if idempotency_key:
+        payload["$idempotency_key"] = idempotency_key
+    try:
+        resp = await _push_client.post("/api/v1/push/trigger", json=payload)
+    except httpx.RequestError as exc:
+        logger.warning("Push trigger network error (non-blocking): %s", exc)
+        return
+    if resp.status_code == 401:
+        # placeholder — no-op
+        return
+    if resp.status_code >= 400:
+        logger.warning("Push trigger %s: %s", resp.status_code, resp.text[:200])
 
 
 app.include_router(api_router)

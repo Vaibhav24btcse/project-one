@@ -53,7 +53,7 @@ export default function Landing() {
             style={({ pressed }) => [styles.btnSecondary, pressed && { opacity: 0.9 }]}
             onPress={() => router.push({ pathname: "/auth", params: { role: "freelancer", mode: "signup" } })}
           >
-            <Text style={styles.btnSecondaryText}>I'm a freelancer</Text>
+            <Text style={styles.btnSecondaryText}>{`I'm a freelancer`}</Text>
           </Pressable>
           <Pressable
             testID="cta-login"

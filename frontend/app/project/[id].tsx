@@ -1,14 +1,34 @@
 import { Ionicons } from "@expo/vector-icons";
 import { Image } from "expo-image";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import { useEffect, useState } from "react";
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { useCallback, useEffect, useState } from "react";
+import {
+  ActivityIndicator,
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { api, User } from "@/src/api";
 import { useAuth } from "@/src/auth";
 import { BADGE_COLOR, IMAGES, colors, font, radius, spacing } from "@/src/theme";
-import { Badge, Card, ScoreGauge } from "@/src/ui";
+import { Badge, Card, PrimaryButton, ScoreGauge } from "@/src/ui";
+
+const MS_STATUS_COLOR: Record<string, string> = {
+  pending_funding: colors.warning,
+  authorized: colors.brand,
+  delivered: colors.brand,
+  released: colors.success,
+  refunded: colors.error,
+  canceled: colors.error,
+};
 
 export default function ProjectDetail() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -17,8 +37,17 @@ export default function ProjectDetail() {
   const insets = useSafeAreaInsets();
   const [proj, setProj] = useState<any | null>(null);
   const [matches, setMatches] = useState<{ freelancer: User; match_score: number }[]>([]);
+  const [milestones, setMilestones] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [shortlist, setShortlist] = useState<string[]>([]);
+  const [showCreate, setShowCreate] = useState(false);
+
+  const loadMilestones = useCallback(async () => {
+    try {
+      const list = await api.projectMilestones(id);
+      setMilestones(list);
+    } catch {}
+  }, [id]);
 
   useEffect(() => {
     (async () => {
@@ -30,11 +59,12 @@ export default function ProjectDetail() {
           const m = await api.projectMatches(id);
           setMatches(m);
         }
+        await loadMilestones();
       } finally {
         setLoading(false);
       }
     })();
-  }, [id, user]);
+  }, [id, user, loadMilestones]);
 
   const toggle = async (fid: string) => {
     const res = await api.shortlist(id, fid);
@@ -86,6 +116,14 @@ export default function ProjectDetail() {
             ))}
           </View>
         </Card>
+
+        <MilestonesSection
+          milestones={milestones}
+          user={user}
+          isOwner={isOwner}
+          onCreate={() => setShowCreate(true)}
+          onChange={loadMilestones}
+        />
 
         {isOwner ? (
           <>
@@ -154,7 +192,221 @@ export default function ProjectDetail() {
           </>
         ) : null}
       </ScrollView>
+
+      <CreateMilestoneModal
+        visible={showCreate}
+        onClose={() => setShowCreate(false)}
+        project={proj}
+        shortlist={shortlist}
+        onCreated={async () => {
+          setShowCreate(false);
+          await loadMilestones();
+        }}
+      />
     </View>
+  );
+}
+
+function MilestonesSection({
+  milestones,
+  user,
+  isOwner,
+  onCreate,
+  onChange,
+}: {
+  milestones: any[];
+  user: any;
+  isOwner: boolean;
+  onCreate: () => void;
+  onChange: () => void;
+}) {
+  if (!user) return null;
+  const isFreelancer = user.role === "freelancer";
+  const mine = isFreelancer ? milestones.filter((m) => m.freelancer_id === user.id) : milestones;
+
+  const act = async (m: any, action: "fund" | "deliver" | "release" | "refund") => {
+    try {
+      if (action === "fund") await api.fundMilestone(m.id);
+      if (action === "deliver") await api.deliverMilestone(m.id);
+      if (action === "release") await api.releaseMilestone(m.id);
+      if (action === "refund") await api.refundMilestone(m.id);
+      await onChange();
+    } catch (e: any) {
+      console.warn("milestone action failed", e?.message);
+    }
+  };
+
+  return (
+    <Card>
+      <View style={styles.msHead}>
+        <Text style={styles.section}>Escrow milestones</Text>
+        {isOwner && (
+          <Pressable testID="ms-add" onPress={onCreate} style={styles.msAddBtn}>
+            <Ionicons name="add" size={18} color={colors.onBrand} />
+            <Text style={styles.msAddText}>New</Text>
+          </Pressable>
+        )}
+      </View>
+      {mine.length === 0 ? (
+        <Text style={styles.empty}>
+          {isOwner
+            ? "No milestones yet. Break the project into payable phases."
+            : "No milestones assigned to you on this project yet."}
+        </Text>
+      ) : (
+        mine.map((m) => (
+          <View key={m.id} testID={`ms-${m.id}`} style={styles.msRow}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.msTitle}>{m.title}</Text>
+              <Text style={styles.msMeta}>
+                ${(m.amount_cents / 100).toFixed(0)} · {m.freelancer_name}
+                {m.simulated ? " · sim mode" : ""}
+              </Text>
+              <View style={[styles.msPill, { borderColor: MS_STATUS_COLOR[m.status] || colors.border }]}>
+                <Text style={[styles.msPillText, { color: MS_STATUS_COLOR[m.status] || colors.onSurface }]}>
+                  {m.status.replace("_", " ")}
+                </Text>
+              </View>
+            </View>
+            <View style={{ gap: spacing.xs, alignItems: "flex-end" }}>
+              {isOwner && m.status === "pending_funding" && (
+                <Pressable testID={`ms-fund-${m.id}`} onPress={() => act(m, "fund")} style={styles.msBtnPrimary}>
+                  <Text style={styles.msBtnPrimaryText}>Fund</Text>
+                </Pressable>
+              )}
+              {isFreelancer && m.status === "authorized" && (
+                <Pressable testID={`ms-deliver-${m.id}`} onPress={() => act(m, "deliver")} style={styles.msBtnPrimary}>
+                  <Text style={styles.msBtnPrimaryText}>Mark delivered</Text>
+                </Pressable>
+              )}
+              {isOwner && (m.status === "authorized" || m.status === "delivered") && (
+                <>
+                  <Pressable testID={`ms-release-${m.id}`} onPress={() => act(m, "release")} style={styles.msBtnPrimary}>
+                    <Text style={styles.msBtnPrimaryText}>Release</Text>
+                  </Pressable>
+                  <Pressable testID={`ms-refund-${m.id}`} onPress={() => act(m, "refund")} style={styles.msBtnGhost}>
+                    <Text style={styles.msBtnGhostText}>Cancel</Text>
+                  </Pressable>
+                </>
+              )}
+            </View>
+          </View>
+        ))
+      )}
+    </Card>
+  );
+}
+
+function CreateMilestoneModal({
+  visible,
+  onClose,
+  project,
+  shortlist,
+  onCreated,
+}: {
+  visible: boolean;
+  onClose: () => void;
+  project: any;
+  shortlist: string[];
+  onCreated: () => void;
+}) {
+  const [title, setTitle] = useState("");
+  const [amount, setAmount] = useState("");
+  const [freelancers, setFreelancers] = useState<User[]>([]);
+  const [chosen, setChosen] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!visible) return;
+    api.listFreelancers().then((list) => {
+      // prefer shortlisted, but include any freelancer for flexibility
+      const sl = list.filter((f) => shortlist.includes(f.id));
+      const rest = list.filter((f) => !shortlist.includes(f.id));
+      setFreelancers([...sl, ...rest]);
+      if (sl[0]) setChosen(sl[0].id);
+      else if (list[0]) setChosen(list[0].id);
+    });
+  }, [visible, shortlist]);
+
+  const submit = async () => {
+    if (!chosen || !title || !amount) return;
+    setBusy(true);
+    setErr(null);
+    try {
+      await api.createMilestone({
+        project_id: project.id,
+        title: title.trim(),
+        amount_usd: parseFloat(amount),
+        freelancer_id: chosen,
+      });
+      setTitle("");
+      setAmount("");
+      onCreated();
+    } catch (e: any) {
+      setErr(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal visible={visible} animationType="slide" presentationStyle="formSheet" onRequestClose={onClose}>
+      <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={{ flex: 1, backgroundColor: colors.surface }}>
+        <View style={styles.modalHeader}>
+          <Pressable testID="ms-modal-close" onPress={onClose} hitSlop={12}>
+            <Ionicons name="close" size={26} color={colors.onSurface} />
+          </Pressable>
+          <Text style={styles.modalTitle}>New milestone</Text>
+          <View style={{ width: 26 }} />
+        </View>
+        <ScrollView contentContainerStyle={{ padding: spacing.lg, gap: spacing.md }}>
+          <Text style={styles.modalLabel}>Milestone title</Text>
+          <TextInput
+            testID="ms-title"
+            value={title}
+            onChangeText={setTitle}
+            placeholder="Phase 1 — wireframes"
+            placeholderTextColor={colors.onSurfaceTertiary}
+            style={styles.modalInput}
+          />
+          <Text style={styles.modalLabel}>Amount (USD)</Text>
+          <TextInput
+            testID="ms-amount"
+            value={amount}
+            onChangeText={setAmount}
+            keyboardType="numeric"
+            placeholder="500"
+            placeholderTextColor={colors.onSurfaceTertiary}
+            style={styles.modalInput}
+          />
+          <Text style={styles.modalLabel}>Assign to freelancer</Text>
+          {freelancers.slice(0, 8).map((f) => (
+            <Pressable
+              key={f.id}
+              testID={`ms-fl-${f.id}`}
+              onPress={() => setChosen(f.id)}
+              style={[styles.flPick, chosen === f.id && styles.flPickActive]}
+            >
+              <Text style={[styles.flPickName, chosen === f.id && { color: colors.brand, fontWeight: "700" }]}>
+                {f.name}
+              </Text>
+              <Text style={styles.flPickMeta}>
+                {(f.profile?.badge || "Beginner") + " · $" + (f.profile?.hourly_rate || 0) + "/hr"}
+              </Text>
+            </Pressable>
+          ))}
+          {err && <Text style={{ color: colors.error, textAlign: "center" }}>{err}</Text>}
+          <PrimaryButton
+            testID="ms-submit"
+            label="Create milestone"
+            loading={busy}
+            disabled={!chosen || !title || !amount}
+            onPress={submit}
+          />
+        </ScrollView>
+      </KeyboardAvoidingView>
+    </Modal>
   );
 }
 
@@ -205,4 +457,81 @@ const styles = StyleSheet.create({
     marginTop: spacing.sm,
   },
   ctaText: { color: colors.onBrand, fontWeight: "700" },
+  msHead: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: spacing.sm },
+  msAddBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.xs,
+    backgroundColor: colors.brand,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.xs,
+    borderRadius: radius.pill,
+  },
+  msAddText: { color: colors.onBrand, fontWeight: "700", fontSize: font.sm },
+  msRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.md,
+    paddingVertical: spacing.sm,
+    borderTopWidth: 1,
+    borderTopColor: colors.divider,
+  },
+  msTitle: { fontSize: font.base, fontWeight: "700", color: colors.onSurface },
+  msMeta: { fontSize: font.sm, color: colors.onSurfaceSecondary, marginTop: 2 },
+  msPill: {
+    alignSelf: "flex-start",
+    borderWidth: 1,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 2,
+    borderRadius: radius.pill,
+    marginTop: spacing.xs,
+  },
+  msPillText: { fontSize: font.sm, fontWeight: "700", textTransform: "uppercase", letterSpacing: 0.5 },
+  msBtnPrimary: {
+    backgroundColor: colors.brand,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 8,
+    borderRadius: radius.md,
+  },
+  msBtnPrimaryText: { color: colors.onBrand, fontWeight: "700", fontSize: font.sm },
+  msBtnGhost: {
+    borderWidth: 1,
+    borderColor: colors.error,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 8,
+    borderRadius: radius.md,
+  },
+  msBtnGhostText: { color: colors.error, fontWeight: "700", fontSize: font.sm },
+  modalHeader: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.md,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.divider,
+  },
+  modalTitle: { fontSize: font.lg, fontWeight: "700", color: colors.onSurface },
+  modalLabel: { fontSize: font.sm, color: colors.onSurfaceSecondary, fontWeight: "600", marginLeft: 4 },
+  modalInput: {
+    backgroundColor: colors.surfaceSecondary,
+    borderRadius: radius.md,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.md,
+    fontSize: font.base,
+    color: colors.onSurface,
+    borderWidth: 1,
+    borderColor: colors.border,
+    minHeight: 48,
+  },
+  flPick: {
+    backgroundColor: colors.surfaceSecondary,
+    borderRadius: radius.md,
+    padding: spacing.md,
+    borderWidth: 1.5,
+    borderColor: colors.border,
+  },
+  flPickActive: { borderColor: colors.brand, backgroundColor: colors.brandTertiary },
+  flPickName: { fontSize: font.base, color: colors.onSurface },
+  flPickMeta: { fontSize: font.sm, color: colors.onSurfaceSecondary, marginTop: 2 },
 });
